@@ -26,7 +26,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.preference.PreferenceManager
-import com.android.internal.util.android.OmniJawsClient
+import org.omnirom.omnijaws.client.OmniJawsClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -51,6 +51,8 @@ enum class LocationIssue {
 
 data class WeatherUiState(
     val weatherInfo: OmniJawsClient.WeatherInfo? = null,
+    /** Neighbourhood or district shown below the city, or "" when there is none. */
+    val subLocality: String = "",
     val isLoading: Boolean = true,
     val error: Int? = null,
     val iconPack: String = "",
@@ -84,7 +86,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val info = withContext(Dispatchers.IO) {
                 client.queryWeather(context)
-                client.getWeatherInfo()
+                client.weatherInfo
             }
 
             val (enabled, locationIssue, otherSource) = withContext(Dispatchers.IO) {
@@ -100,6 +102,9 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 
             val wrongSource = info != null && otherSource
             val usableInfo = if (wrongSource) null else info
+            val subLocality = usableInfo?.let {
+                withContext(Dispatchers.IO) { Config.getSubLocality(context, it.city) }
+            } ?: ""
             if (!wrongSource) otherSourceUpdateRequested = false
 
             if (DEBUG) {
@@ -115,13 +120,14 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { current ->
                 current.copy(
                     weatherInfo = usableInfo,
+                    subLocality = subLocality,
                     isLoading = isRefreshPending || showLoading,
                     error = when {
                         usableInfo != null -> null
                         !enabled -> OmniJawsClient.EXTRA_ERROR_DISABLED
                         locationIssue != LocationIssue.NONE -> OmniJawsClient.EXTRA_ERROR_LOCATION
                         current.error != null -> current.error
-                        else -> OmniJawsClient.EXTRA_ERROR_NETWORK
+                        else -> Config.getUpdateErrorCode(context)
                     },
                     iconPack = iconPack,
                     iconTheme = iconTheme,

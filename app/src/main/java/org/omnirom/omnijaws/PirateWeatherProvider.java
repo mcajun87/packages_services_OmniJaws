@@ -76,7 +76,8 @@ public class PirateWeatherProvider extends AbstractWeatherProvider {
             JSONObject conditions = new JSONObject(conditionResponse);
             JSONObject conditionData = conditions.getJSONObject("currently");
             JSONArray dailyData = conditions.getJSONObject("daily").getJSONArray("data");
-            ArrayList<DayForecast> forecasts = parseForecasts(dailyData, metric);
+            ArrayList<DayForecast> forecasts = parseForecasts(dailyData,
+                    conditions.optString("timezone"), metric);
 
             String city = getWeatherDataLocality(selection);
 
@@ -156,7 +157,8 @@ public class PirateWeatherProvider extends AbstractWeatherProvider {
         }
     }
 
-    private ArrayList<DayForecast> parseForecasts(JSONArray forecasts, boolean metric) throws JSONException {
+    private ArrayList<DayForecast> parseForecasts(JSONArray forecasts, String timeZone,
+            boolean metric) throws JSONException {
         ArrayList<DayForecast> result = new ArrayList<DayForecast>();
         int count = forecasts.length();
 
@@ -164,23 +166,24 @@ public class PirateWeatherProvider extends AbstractWeatherProvider {
             throw new JSONException("Empty forecasts array");
         }
         for (int i = 0; i < count; i++) {
-            String day = getDay(i);
             DayForecast item = null;
             try {
                 JSONObject forecast = forecasts.getJSONObject(i);
-                double low = forecast.has("temperatureLow")
-                        ? forecast.getDouble("temperatureLow")
-                        : forecast.getDouble("temperatureMin");
-                double high = forecast.has("temperatureHigh")
-                        ? forecast.getDouble("temperatureHigh")
-                        : forecast.getDouble("temperatureMax");
+                String day = getDay(i, forecast.optLong("time"), timeZone);
+                double low = forecast.has("temperatureMin")
+                        ? forecast.getDouble("temperatureMin")
+                        : forecast.getDouble("temperatureLow");
+                double high = forecast.has("temperatureMax")
+                        ? forecast.getDouble("temperatureMax")
+                        : forecast.getDouble("temperatureHigh");
                 item = new DayForecast(
                         /* low */ (float) low,
                         /* high */ (float) high,
                         /* condition */ "",
                         /* conditionCode */ mapConditionIconToCode(forecast.optString("icon", "")),
                         day,
-                        metric);
+                        metric).setPrecipitation(precipChance(forecast),
+                        precipAmount(forecast, metric, false));
             } catch (JSONException e) {
                 Log.w(TAG, "Invalid forecast for day " + i, e);
                 continue;
@@ -222,12 +225,26 @@ public class PirateWeatherProvider extends AbstractWeatherProvider {
                         time * 1000L,
                         (float) (hour.optDouble("humidity", Double.NaN) * 100),
                         convertWindSpeed(hour.optDouble("windSpeed", Double.NaN), metric),
-                        metric));
+                        metric).setPrecipitation(precipChance(hour),
+                        precipAmount(hour, metric, true)));
             } catch (JSONException e) {
                 Log.w(TAG, "Invalid hourly forecast for index " + i, e);
             }
         }
         return result;
+    }
+
+    private static float precipChance(JSONObject o) {
+        return (float) (o.optDouble("precipProbability", Double.NaN) * 100);
+    }
+
+    // precipAccumulation is cm (si) or inches (us); an hour's intensity is mm/h or in/h
+    private static float precipAmount(JSONObject o, boolean metric, boolean hourly) {
+        if (o.has("precipAccumulation")) {
+            double value = o.optDouble("precipAccumulation", Double.NaN);
+            return (float) (metric ? value * 10 : value);
+        }
+        return hourly ? (float) o.optDouble("precipIntensity", Double.NaN) : Float.NaN;
     }
 
     private static float convertWindSpeed(double value, boolean metric) {

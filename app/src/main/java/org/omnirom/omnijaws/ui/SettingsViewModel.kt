@@ -17,11 +17,13 @@ package org.omnirom.omnijaws.ui
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.android.internal.util.android.OmniJawsClient
+import org.omnirom.omnijaws.client.OmniJawsClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,12 +35,49 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.omnirom.omnijaws.Config
 import org.omnirom.omnijaws.WeatherContentProvider
+import org.omnirom.omnijaws.WeatherNotifications
 import org.omnirom.omnijaws.WeatherUpdateService
 import org.omnirom.omnijaws.widget.WeatherAppWidgetProvider
 import org.omnirom.omnijaws.icon.IconProvider
 import org.omnirom.omnijaws.icon.IconPack
 
-data class IconPackItem(val label: String, val value: String)
+data class IconPackItem(
+    val label: String,
+    val value: String,
+    /** Icons for [ICON_PACK_PREVIEW_CODES], null where the pack has none. */
+    val previews: List<Drawable?> = emptyList()
+)
+
+val ICON_PACK_PREVIEW_CODES = listOf(32, 30, 4, 16)
+
+fun loadIconPacks(ctx: Context): List<IconPackItem> {
+    val pm = ctx.packageManager
+    val result = mutableListOf<IconPackItem>()
+    val defaultList = mutableListOf<IconPackItem>()
+
+    val intent = Intent().setAction("org.omnirom.WeatherIconPack")
+    for (r in pm.queryIntentActivities(intent, 0)) {
+        val label = r.activityInfo.loadLabel(pm)?.toString() ?: r.activityInfo.packageName
+        val value = r.activityInfo.name
+        if (value == Config.DEFAULT_ICON_PACK) {
+            defaultList.add(IconPackItem(label, value))
+        } else {
+            result.add(IconPackItem(label, value))
+        }
+    }
+
+    val chronusIntent = Intent(Intent.ACTION_MAIN).addCategory("com.dvtonder.chronus.ICON_PACK")
+    for (r in pm.queryIntentActivities(chronusIntent, 0)) {
+        val label = r.activityInfo.loadLabel(pm)?.toString() ?: r.activityInfo.packageName
+        result.add(IconPackItem(label, r.activityInfo.packageName + ".weather"))
+    }
+
+    return (defaultList + result).map { item ->
+        item.copy(previews = ICON_PACK_PREVIEW_CODES.map {
+            IconPack.loadDrawable(ctx, item.value, it)
+        })
+    }
+}
 
 data class SettingsUiState(
     val enabled: Boolean = false,
@@ -53,6 +92,8 @@ data class SettingsUiState(
     val owmKey: String = "",
     val pirateWeatherKey: String = "",
     val visualCrossingKey: String = "",
+    val forecastNotification: Boolean = false,
+    val ongoingNotification: Boolean = false,
     val lastUpdateTime: String = "",
     val isUpdating: Boolean = false,
     val iconPacks: List<IconPackItem> = emptyList(),
@@ -86,9 +127,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     owmKey = Config.getOwmKey(ctx) ?: "",
                     pirateWeatherKey = Config.getPirateWeatherKey(ctx) ?: "",
                     visualCrossingKey = Config.getVisualCrossingKey(ctx) ?: "",
+                    forecastNotification = Config.isForecastNotificationOn(ctx),
+                    ongoingNotification = Config.isOngoingNotificationOn(ctx),
                     lastUpdateTime = queryLastUpdate(),
                     isUpdating = _uiState.value.isUpdating,
-                    iconPacks = loadIconPacks(),
+                    iconPacks = loadIconPacks(ctx),
                     hasLocationPermission = hasLocationPermission(),
                     hasBackgroundLocationPermission = hasBackgroundLocationPermission()
                 )
@@ -107,6 +150,19 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             WeatherAppWidgetProvider.disableAllWidgets(ctx)
             WeatherUpdateService.disabledCall(ctx)
         }
+        WeatherNotifications.update(ctx)
+    }
+
+    fun setForecastNotification(enabled: Boolean) {
+        Config.setForecastNotificationOn(ctx, enabled)
+        _uiState.value = _uiState.value.copy(forecastNotification = enabled)
+        WeatherNotifications.update(ctx)
+    }
+
+    fun setOngoingNotification(enabled: Boolean) {
+        Config.setOngoingNotificationOn(ctx, enabled)
+        _uiState.value = _uiState.value.copy(ongoingNotification = enabled)
+        WeatherNotifications.update(ctx)
     }
 
     fun setProvider(value: String) {
@@ -186,6 +242,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         scheduleUpdate()
     }
 
+    fun refreshNotifications() {
+        WeatherNotifications.update(ctx)
+    }
+
     fun onPermissionResult(granted: Boolean) {
         _uiState.value = _uiState.value.copy(
             hasLocationPermission = granted,
@@ -234,32 +294,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private fun queryLastUpdate(): String {
         OmniJawsClient.get().queryWeather(ctx)
-        return OmniJawsClient.get().getWeatherInfo()?.getLastUpdateTime() ?: ""
-    }
-
-    private fun loadIconPacks(): List<IconPackItem> {
-        val pm = ctx.packageManager
-        val result = mutableListOf<IconPackItem>()
-        val defaultList = mutableListOf<IconPackItem>()
-
-        val intent = Intent().setAction("org.omnirom.WeatherIconPack")
-        for (r in pm.queryIntentActivities(intent, 0)) {
-            val label = r.activityInfo.loadLabel(pm)?.toString() ?: r.activityInfo.packageName
-            val value = r.activityInfo.name
-            if (value == DEFAULT_ICON_PACK) {
-                defaultList.add(IconPackItem(label, value))
-            } else {
-                result.add(IconPackItem(label, value))
-            }
-        }
-
-        val chronusIntent = Intent(Intent.ACTION_MAIN).addCategory("com.dvtonder.chronus.ICON_PACK")
-        for (r in pm.queryIntentActivities(chronusIntent, 0)) {
-            val label = r.activityInfo.loadLabel(pm)?.toString() ?: r.activityInfo.packageName
-            result.add(IconPackItem(label, r.activityInfo.packageName + ".weather"))
-        }
-
-        return defaultList + result
+        return OmniJawsClient.get().weatherInfo?.getLastUpdateTime() ?: ""
     }
 
     companion object {

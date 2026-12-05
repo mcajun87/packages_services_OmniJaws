@@ -37,6 +37,8 @@ import android.util.Log;
 
 import androidx.preference.PreferenceManager;
 
+import org.omnirom.omnijaws.client.OmniJawsClient;
+
 import org.omnirom.omnijaws.widget.WeatherAppWidgetProvider;
 
 import java.text.SimpleDateFormat;
@@ -349,6 +351,7 @@ public class WeatherUpdateService extends JobService {
         JobInfo job = new JobInfo.Builder(PERIODIC_UPDATE_JOB_ID, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPeriodic(interval)
+                .setRequiresBatteryNotLow(true)
                 .build();
         JobScheduler jobScheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         jobScheduler.schedule(job);
@@ -417,7 +420,9 @@ public class WeatherUpdateService extends JobService {
                 final Context ctx = WeatherUpdateService.this;
                 final String source = currentSource(ctx);
                 WeatherInfo w = null;
+                double[] coords = null;
                 boolean locationError = false;
+                NetworkUtils.resetLastStatus();
                 try {
                     AbstractWeatherProvider provider = Config.getProvider(ctx);
                     int i = 0;
@@ -427,6 +432,7 @@ public class WeatherUpdateService extends JobService {
                             if (checkPermissions()) {
                                 Location location = getCurrentLocation();
                                 if (location != null) {
+                                    coords = new double[]{location.getLatitude(), location.getLongitude()};
                                     w = provider.getLocationWeather(location, Config.isMetric(ctx));
                                 } else {
                                     Log.w(TAG, "no location available (background location granted="
@@ -447,6 +453,7 @@ public class WeatherUpdateService extends JobService {
                                 break;
                             }
                         } else if (Config.getLocationId(ctx) != null) {
+                            coords = AirQualityProvider.parseCoords(Config.getLocationId(ctx));
                             w = provider.getCustomWeather(Config.getLocationId(ctx), Config.isMetric(ctx));
                         } else {
                             Log.w(TAG, "no valid custom location");
@@ -455,10 +462,27 @@ public class WeatherUpdateService extends JobService {
                             break;
                         }
                         if (w != null) {
+                            w.setSubLocality(provider.getSubLocality());
+                            if (coords != null) {
+                                // best effort: weather is stored even without AQI
+                                AirQualityProvider.fetchInto(w, coords[0], coords[1]);
+                                if (w.getSunrise() == 0 && w.getSunset() == 0) {
+                                    long[] sun = SunCalculator.getSunriseSunset(
+                                            coords[0], coords[1], System.currentTimeMillis());
+                                    if (sun != null) {
+                                        w.setSunrise(sun[0]);
+                                        w.setSunset(sun[1]);
+                                    }
+                                }
+                            }
+                            w.sanitize();
+                            WeatherCalculator.fillMissing(w);
+                            w.removeIncompleteForecasts();
                             Config.setWeatherData(ctx, w);
                             prefs(ctx).edit().putString(PREF_KEY_DATA_SOURCE, source).commit();
                             WeatherContentProvider.updateCachedWeatherInfo(ctx);
                             WeatherAppWidgetProvider.updateAllWidgets(ctx);
+                            WeatherNotifications.updateOngoing(ctx);
                             // we are outa here
                             break;
                         } else {
@@ -478,6 +502,9 @@ public class WeatherUpdateService extends JobService {
                 } finally {
                     if (w == null) {
                         Config.setUpdateError(ctx, true);
+                        Config.setUpdateErrorCode(ctx, locationError
+                                ? OmniJawsClient.EXTRA_ERROR_LOCATION
+                                : errorFromStatus(NetworkUtils.getLastStatus()));
                         if (isCachedDataForOtherSource(ctx)) {
                             Log.d(TAG, "clearing weather data of previous provider/location");
                             Config.clearWeatherData(ctx);
@@ -500,6 +527,18 @@ public class WeatherUpdateService extends JobService {
                 }
             }
         });
+    }
+
+    private static int errorFromStatus(int status) {
+        switch (status) {
+            case 401:
+            case 403:
+                return OmniJawsClient.EXTRA_ERROR_API_KEY;
+            case 429:
+                return OmniJawsClient.EXTRA_ERROR_RATE_LIMIT;
+            default:
+                return OmniJawsClient.EXTRA_ERROR_NETWORK;
+        }
     }
 
     private boolean checkPermissions() {

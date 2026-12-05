@@ -33,8 +33,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.android.internal.util.android.OmniJawsClient
-import com.android.axion.compose.theme.AxionTheme
+import org.omnirom.omnijaws.client.OmniJawsClient
+import org.omnirom.omnijaws.ui.components.OmniJawsTheme
 
 class WeatherDashboardActivity : ComponentActivity(), OmniJawsClient.OmniJawsObserver {
 
@@ -81,7 +81,7 @@ class WeatherDashboardActivity : ComponentActivity(), OmniJawsClient.OmniJawsObs
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AxionTheme {
+            OmniJawsTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 WeatherDashboardScreen(
                     uiState = uiState,

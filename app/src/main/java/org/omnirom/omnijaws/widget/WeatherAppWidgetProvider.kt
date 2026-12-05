@@ -26,7 +26,7 @@ import android.widget.RemoteViews
 
 import androidx.preference.PreferenceManager
 
-import com.android.internal.util.android.OmniJawsClient
+import org.omnirom.omnijaws.client.OmniJawsClient
 
 import org.omnirom.omnijaws.Config
 import org.omnirom.omnijaws.R
@@ -35,9 +35,10 @@ import org.omnirom.omnijaws.icon.IconProvider
 import org.omnirom.omnijaws.ui.WeatherDashboardActivity
 import org.omnirom.omnijaws.ui.WeatherSettingsActivity
 
-import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Date
+import java.util.Locale
 
 class WeatherAppWidgetProvider : AppWidgetProvider() {
 
@@ -228,13 +229,24 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
                 return
             }
 
-            val sdf = SimpleDateFormat("EE")
-            val cal = Calendar.getInstance()
+            val dayFormat = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
+            val today = LocalDate.now()
+            val shownDays = forecasts.mapNotNull { day ->
+                val date = runCatching { LocalDate.parse(day.date) }.getOrNull()
+                    ?: return@mapNotNull null
+                if (date.isBefore(today)) return@mapNotNull null
+                if (day.low?.toFloatOrNull()?.isFinite() != true ||
+                    day.high?.toFloatOrNull()?.isFinite() != true
+                ) return@mapNotNull null
+                if (day.conditionCode < 0 && day.condition.isNullOrBlank()) {
+                    return@mapNotNull null
+                }
+                day to date.format(dayFormat)
+            }.take(FORECAST_DAYS)
 
-            val days = minOf(FORECAST_DAYS, forecasts.size)
+            val days = shownDays.size
             for (i in 0 until days) {
-                val day = forecasts[i]
-                val dayShort = sdf.format(Date(cal.timeInMillis))
+                val (day, dayShort) = shownDays[i]
                 val forecastData = getWeatherDataString(day.low, day.high, weatherData.tempUnits)
 
                 setImageView(
@@ -246,8 +258,6 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
                 widget.setViewVisibility(FORECAST_IMAGE_IDS[i], View.VISIBLE)
                 widget.setViewVisibility(FORECAST_TEXT_IDS[i], View.VISIBLE)
                 widget.setViewVisibility(FORECAST_DATA_IDS[i], View.VISIBLE)
-
-                cal.add(Calendar.DATE, 1)
             }
             for (i in days until FORECAST_DAYS) {
                 widget.setViewVisibility(FORECAST_IMAGE_IDS[i], View.INVISIBLE)
@@ -262,6 +272,16 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
             )
             widget.setTextViewText(R.id.current_data, currentData)
             widget.setTextViewText(R.id.current_weather_city, weatherData.city)
+            val subLocality = if (WidgetConfig.showSubLocality(context, appWidgetId)) {
+                Config.getSubLocality(context, weatherData.city)
+            } else {
+                null
+            }
+            widget.setTextViewText(R.id.current_weather_sub_locality, subLocality ?: "")
+            widget.setViewVisibility(
+                R.id.current_weather_sub_locality,
+                if (subLocality != null) View.VISIBLE else View.GONE
+            )
             widget.setImageViewResource(
                 R.id.current_humidity_image, R.drawable.ic_humidity_symbol_small
             )
@@ -284,7 +304,7 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
                 WidgetConfig.BG_TRANS_SOLID -> 1f
                 else -> 0.8f // BG_TRANS_SEMI
             }
-            widget.setFloat(R.id.background, "setAlpha", alpha)
+            widget.setFloat(android.R.id.background, "setAlpha", alpha)
 
             val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
             val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
@@ -457,11 +477,12 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
             widget.setImageViewBitmap(viewId, getBitmapDrawable(context, d).bitmap)
         }
 
-        private fun getWeatherDataString(min: String, max: String?, tempUnits: String): String {
+        private fun getWeatherDataString(min: String?, max: String?, tempUnits: String?): String {
+            val units = tempUnits.orEmpty()
             return if (max != null) {
-                "$min/$max$tempUnits"
+                "$min/$max$units"
             } else {
-                "$min$tempUnits"
+                "$min$units"
             }
         }
 

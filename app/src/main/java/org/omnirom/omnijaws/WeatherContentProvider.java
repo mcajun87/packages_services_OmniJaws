@@ -15,7 +15,7 @@
  */
 package org.omnirom.omnijaws;
 
-import com.android.internal.util.android.OmniJawsClient;
+import org.omnirom.omnijaws.client.OmniJawsClient;
 
 import org.omnirom.omnijaws.WeatherInfo.DayForecast;
 
@@ -44,6 +44,7 @@ public class WeatherContentProvider extends ContentProvider {
 
     private static final String COLUMN_CURRENT_CITY_ID = "city_id";
     private static final String COLUMN_CURRENT_CITY = "city";
+    private static final String COLUMN_CURRENT_SUB_LOCALITY = "sub_locality";
     private static final String COLUMN_CURRENT_CONDITION = "condition";
     private static final String COLUMN_CURRENT_TEMPERATURE = "temperature";
     private static final String COLUMN_CURRENT_HUMIDITY = "humidity";
@@ -60,12 +61,18 @@ public class WeatherContentProvider extends ContentProvider {
     private static final String COLUMN_CURRENT_DEW_POINT = "dew_point";
     private static final String COLUMN_CURRENT_SUNRISE = "sunrise";
     private static final String COLUMN_CURRENT_SUNSET = "sunset";
+    private static final String COLUMN_CURRENT_AQI = "aqi";
+    private static final String COLUMN_CURRENT_AQI_SCALE = "aqi_scale";
+    private static final String COLUMN_CURRENT_PM25 = "pm25";
+    private static final String COLUMN_CURRENT_PM10 = "pm10";
 
     private static final String COLUMN_FORECAST_LOW = "forecast_low";
     private static final String COLUMN_FORECAST_HIGH = "forecast_high";
     private static final String COLUMN_FORECAST_CONDITION = "forecast_condition";
     private static final String COLUMN_FORECAST_CONDITION_CODE = "forecast_condition_code";
     private static final String COLUMN_FORECAST_DATE = "forecast_date";
+    private static final String COLUMN_FORECAST_PRECIP_PROBABILITY = "forecast_precip_probability";
+    private static final String COLUMN_FORECAST_PRECIP_AMOUNT = "forecast_precip_amount";
 
     private static final String COLUMN_HOURLY_TEMPERATURE = "hourly_temperature";
     private static final String COLUMN_HOURLY_CONDITION_CODE = "hourly_condition_code";
@@ -73,6 +80,8 @@ public class WeatherContentProvider extends ContentProvider {
     private static final String COLUMN_HOURLY_TIMESTAMP = "hourly_timestamp";
     private static final String COLUMN_HOURLY_HUMIDITY = "hourly_humidity";
     private static final String COLUMN_HOURLY_WIND_SPEED = "hourly_wind_speed";
+    private static final String COLUMN_HOURLY_PRECIP_PROBABILITY = "hourly_precip_probability";
+    private static final String COLUMN_HOURLY_PRECIP_AMOUNT = "hourly_precip_amount";
 
     private static final String COLUMN_ENABLED = "enabled";
     private static final String COLUMN_PROVIDER = "provider";
@@ -87,6 +96,7 @@ public class WeatherContentProvider extends ContentProvider {
     private static final String[] PROJECTION_DEFAULT_WEATHER = new String[] {
             COLUMN_CURRENT_CITY_ID,
             COLUMN_CURRENT_CITY,
+            COLUMN_CURRENT_SUB_LOCALITY,
             COLUMN_CURRENT_CONDITION,
             COLUMN_CURRENT_TEMPERATURE,
             COLUMN_CURRENT_HUMIDITY,
@@ -102,11 +112,17 @@ public class WeatherContentProvider extends ContentProvider {
             COLUMN_CURRENT_DEW_POINT,
             COLUMN_CURRENT_SUNRISE,
             COLUMN_CURRENT_SUNSET,
+            COLUMN_CURRENT_AQI,
+            COLUMN_CURRENT_AQI_SCALE,
+            COLUMN_CURRENT_PM25,
+            COLUMN_CURRENT_PM10,
             COLUMN_FORECAST_LOW,
             COLUMN_FORECAST_HIGH,
             COLUMN_FORECAST_CONDITION,
             COLUMN_FORECAST_CONDITION_CODE,
-            COLUMN_FORECAST_DATE
+            COLUMN_FORECAST_DATE,
+            COLUMN_FORECAST_PRECIP_PROBABILITY,
+            COLUMN_FORECAST_PRECIP_AMOUNT
     };
 
     private static final String[] PROJECTION_DEFAULT_SETTINGS = new String[] {
@@ -125,7 +141,9 @@ public class WeatherContentProvider extends ContentProvider {
             COLUMN_HOURLY_CONDITION,
             COLUMN_HOURLY_TIMESTAMP,
             COLUMN_HOURLY_HUMIDITY,
-            COLUMN_HOURLY_WIND_SPEED
+            COLUMN_HOURLY_WIND_SPEED,
+            COLUMN_HOURLY_PRECIP_PROBABILITY,
+            COLUMN_HOURLY_PRECIP_AMOUNT
     };
 
     public static final String AUTHORITY = "org.omnirom.omnijaws.provider";
@@ -189,6 +207,7 @@ public class WeatherContentProvider extends ContentProvider {
                 // current
                 result.newRow()
                         .add(COLUMN_CURRENT_CITY, weather.getCity())
+                        .add(COLUMN_CURRENT_SUB_LOCALITY, weather.getSubLocality())
                         .add(COLUMN_CURRENT_CITY_ID, weather.getId())
                         .add(COLUMN_CURRENT_CONDITION, weather.getCondition())
                         .add(COLUMN_CURRENT_HUMIDITY, weather.getFormattedHumidity())
@@ -204,7 +223,12 @@ public class WeatherContentProvider extends ContentProvider {
                         .add(COLUMN_CURRENT_VISIBILITY, convertDistance(weather.getVisibility(), from, to))
                         .add(COLUMN_CURRENT_DEW_POINT, convertTemp(weather.getDewPoint(), from, to))
                         .add(COLUMN_CURRENT_SUNRISE, weather.getSunrise())
-                        .add(COLUMN_CURRENT_SUNSET, weather.getSunset());
+                        .add(COLUMN_CURRENT_SUNSET, weather.getSunset())
+                        // null when unknown, so clients can tell it apart from 0 (good)
+                        .add(COLUMN_CURRENT_AQI, weather.getAqi() >= 0 ? weather.getAqi() : null)
+                        .add(COLUMN_CURRENT_AQI_SCALE, weather.getAqiScale())
+                        .add(COLUMN_CURRENT_PM25, weather.getPm25())
+                        .add(COLUMN_CURRENT_PM10, weather.getPm10());
 
                 // forecast
                 for (DayForecast day : weather.getForecasts()) {
@@ -213,7 +237,10 @@ public class WeatherContentProvider extends ContentProvider {
                             .add(COLUMN_FORECAST_LOW, convertTemp(day.getLow(), from, to))
                             .add(COLUMN_FORECAST_HIGH, convertTemp(day.getHigh(), from, to))
                             .add(COLUMN_FORECAST_CONDITION_CODE, day.getConditionCode())
-                            .add(COLUMN_FORECAST_DATE, day.date);
+                            .add(COLUMN_FORECAST_DATE, day.date)
+                            .add(COLUMN_FORECAST_PRECIP_PROBABILITY, day.precipProbability)
+                            .add(COLUMN_FORECAST_PRECIP_AMOUNT,
+                                    convertPrecip(day.precipAmount, from, to));
                 }
                 return result;
             }
@@ -230,7 +257,10 @@ public class WeatherContentProvider extends ContentProvider {
                             .add(COLUMN_HOURLY_CONDITION, h.getCondition(mContext))
                             .add(COLUMN_HOURLY_TIMESTAMP, h.timestamp)
                             .add(COLUMN_HOURLY_HUMIDITY, h.humidity)
-                            .add(COLUMN_HOURLY_WIND_SPEED, convertSpeed(h.windSpeed, from, to));
+                            .add(COLUMN_HOURLY_WIND_SPEED, convertSpeed(h.windSpeed, from, to))
+                            .add(COLUMN_HOURLY_PRECIP_PROBABILITY, h.precipProbability)
+                            .add(COLUMN_HOURLY_PRECIP_AMOUNT,
+                                    convertPrecip(h.precipAmount, from, to));
                 }
                 return result;
             }
@@ -260,6 +290,14 @@ public class WeatherContentProvider extends ContentProvider {
             return value;
         }
         return toMetric ? value * KM_PER_MILE : value / KM_PER_MILE;
+    }
+
+    /** mm <-> inches. */
+    private static float convertPrecip(float value, boolean fromMetric, boolean toMetric) {
+        if (fromMetric == toMetric || Float.isNaN(value)) {
+            return value;
+        }
+        return toMetric ? value * 25.4f : value / 25.4f;
     }
 
     private String[] resolveProjection(String[] projection, int uriType) {

@@ -34,12 +34,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SearchBar
@@ -56,8 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.android.axion.compose.scaffold.AxionScaffold
-import com.android.axion.compose.theme.AxionTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -66,6 +61,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.omnirom.omnijaws.NetworkUtils
 import org.omnirom.omnijaws.R
+import org.omnirom.omnijaws.ui.components.OmniJawsIcon
+import org.omnirom.omnijaws.ui.components.OmniJawsTheme
+import org.omnirom.omnijaws.ui.components.SettingsScaffold
 import java.util.Locale
 
 class LocationPickerActivity : ComponentActivity() {
@@ -75,14 +73,14 @@ class LocationPickerActivity : ComponentActivity() {
         const val DATA_LOCATION_LAT = "location_lat"
         const val DATA_LOCATION_LON = "location_lon"
         internal const val URL_PLACES =
-            "https://secure.geonames.org/searchJSON?name_startsWith=%s&lang=%s&username=omnijaws&maxRows=20"
+            "https://geocoding-api.open-meteo.com/v1/search?name=%s&language=%s&count=20&format=json"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AxionTheme {
+            OmniJawsTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.surfaceContainer
@@ -124,9 +122,9 @@ private fun LocationPickerScreen(
     val scope = rememberCoroutineScope()
     var searchJob by remember { mutableStateOf<Job?>(null) }
 
-    AxionScaffold(
+    SettingsScaffold(
         title = stringResource(R.string.omnijaws_location_query_hint),
-        onBackClick = onBack
+        onBack = onBack
     ) { padding ->
         Column(
             modifier = Modifier
@@ -159,7 +157,7 @@ private fun LocationPickerScreen(
                         onExpandedChange = {},
                         placeholder = { Text(stringResource(R.string.omnijaws_location_city_name)) },
                         leadingIcon = {
-                            Icon(Icons.Outlined.Search, contentDescription = null)
+                            OmniJawsIcon(R.drawable.ic_search, contentDescription = null)
                         }
                     )
                 },
@@ -214,29 +212,27 @@ private fun LocationPickerScreen(
 private suspend fun searchLocations(input: String): List<LocationItem> = withContext(Dispatchers.IO) {
     val results = mutableListOf<LocationItem>()
     try {
-        val lang = Locale.getDefault().language.replaceFirst("_", "-")
+        val lang = Locale.getDefault().language
         val url = String.format(
             LocationPickerActivity.URL_PLACES,
             Uri.encode(input.trim()),
             lang
         )
         val response = NetworkUtils.downloadUrlMemoryAsString(url) ?: return@withContext results
-        val jsonResults = JSONObject(response).getJSONArray("geonames")
+        // "results" is absent when nothing matches
+        val jsonResults = JSONObject(response).optJSONArray("results") ?: return@withContext results
         val seen = mutableSetOf<String>()
 
         for (i in 0 until jsonResults.length()) {
             val result = jsonResults.getJSONObject(i)
-            val population = if (result.has("population")) result.getInt("population") else 0
-            if (population == 0) continue
-
             val city = result.getString("name")
-            val country = result.getString("countryName")
-            val countryId = result.getString("countryId")
-            val adminName = if (result.has("adminName1")) result.getString("adminName1") else ""
-            val cityExt = (if (TextUtils.isEmpty(adminName)) "" else "$adminName, ") + country
-            val lat = result.getDouble("lat")
-            val lon = result.getDouble("lng")
-            val id = "$city,$countryId"
+            val country = result.optString("country", "")
+            val adminName = result.optString("admin1", "")
+            val cityExt = listOf(adminName, country).filterNot { TextUtils.isEmpty(it) }
+                .joinToString(", ")
+            val lat = result.getDouble("latitude")
+            val lon = result.getDouble("longitude")
+            val id = "$city,$adminName,${result.optString("country_code", country)}"
 
             if (id !in seen) {
                 seen.add(id)

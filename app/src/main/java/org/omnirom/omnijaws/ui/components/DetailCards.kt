@@ -15,6 +15,7 @@
  */
 package org.omnirom.omnijaws.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,17 +30,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Air
-import androidx.compose.material.icons.outlined.Compress
-import androidx.compose.material.icons.outlined.DeviceThermostat
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.WaterDrop
-import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,14 +44,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.text.format.DateFormat
-import com.android.internal.util.android.OmniJawsClient
+import org.omnirom.omnijaws.client.OmniJawsClient
 import org.omnirom.omnijaws.R
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,6 +69,11 @@ fun DetailCardsGrid(weather: OmniJawsClient.WeatherInfo) {
         if (!weather.feelsLike.isNaN()) {
             add { m ->
                 FeelsLikeCard(weather.feelsLike, weather.temp, weather.tempUnits ?: "", m)
+            }
+        }
+        if (weather.aqi >= 0) {
+            add { m ->
+                AirQualityCard(weather.aqi, weather.aqiScale, weather.pm25, weather.pm10, m)
             }
         }
         if (!weather.uvi.isNaN()) {
@@ -142,7 +138,7 @@ private fun String?.hasReading(): Boolean =
 
 @Composable
 private fun DetailCard(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     title: String,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
@@ -161,8 +157,8 @@ private fun DetailCard(
                 .padding(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
+                OmniJawsIcon(
+                    id = icon,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -195,7 +191,7 @@ private fun FeelsLikeCard(
     fun frac(t: Float) = ((t - minT) / (maxT - minT)).coerceIn(0f, 1f)
 
     DetailCard(
-        icon = Icons.Outlined.DeviceThermostat,
+        icon = R.drawable.ic_device_thermostat,
         title = stringResource(R.string.omnijaws_detail_feels_like),
         modifier = modifier
     ) {
@@ -276,7 +272,7 @@ private fun UvIndexCard(uvi: Float, modifier: Modifier) {
     }
 
     DetailCard(
-        icon = Icons.Outlined.WbSunny,
+        icon = R.drawable.ic_wb_sunny,
         title = stringResource(R.string.omnijaws_detail_uv_index),
         modifier = modifier
     ) {
@@ -293,6 +289,89 @@ private fun UvIndexCard(uvi: Float, modifier: Modifier) {
         )
         Spacer(modifier = Modifier.weight(1f))
         UvBar(uvi = uvi, modifier = Modifier.fillMaxWidth().height(6.dp))
+    }
+}
+
+@Composable
+private fun AirQualityCard(
+    aqi: Int,
+    scale: String?,
+    pm25: Float,
+    pm10: Float,
+    modifier: Modifier
+) {
+    val isIndia = scale == OmniJawsClient.AQI_SCALE_IN
+    val levelRes = remember(aqi, isIndia) {
+        if (isIndia) {
+            // CPCB National AQI categories
+            when {
+                aqi <= 50 -> R.string.omnijaws_aqi_level_good
+                aqi <= 100 -> R.string.omnijaws_aqi_level_satisfactory
+                aqi <= 200 -> R.string.omnijaws_aqi_level_moderate
+                aqi <= 300 -> R.string.omnijaws_aqi_level_poor
+                aqi <= 400 -> R.string.omnijaws_aqi_level_very_poor
+                else -> R.string.omnijaws_aqi_level_severe
+            }
+        } else {
+            // US EPA categories
+            when {
+                aqi <= 50 -> R.string.omnijaws_aqi_level_good
+                aqi <= 100 -> R.string.omnijaws_aqi_level_moderate
+                aqi <= 150 -> R.string.omnijaws_aqi_level_sensitive
+                aqi <= 200 -> R.string.omnijaws_aqi_level_unhealthy
+                aqi <= 300 -> R.string.omnijaws_aqi_level_very_unhealthy
+                else -> R.string.omnijaws_aqi_level_hazardous
+            }
+        }
+    }
+    // both scales end their worst band at 500, from 300 (US) and 400 (India)
+    val fraction = remember(aqi, isIndia) {
+        (aqi / (if (isIndia) 400f else 300f)).coerceIn(0f, 1f)
+    }
+    val gradient = listOf(
+        Color(0xFF66BB6A),
+        Color(0xFFFFEE58),
+        Color(0xFFFFA726),
+        Color(0xFFEF5350),
+        Color(0xFFAB47BC)
+    )
+    val particulates = buildList {
+        if (!pm25.isNaN()) add(stringResource(R.string.omnijaws_aqi_pm25_format, pm25.roundToInt()))
+        if (!pm10.isNaN()) add(stringResource(R.string.omnijaws_aqi_pm10_format, pm10.roundToInt()))
+    }.joinToString(" \u00b7 ")
+
+    DetailCard(
+        icon = R.drawable.ic_masks,
+        title = stringResource(R.string.omnijaws_detail_air_quality),
+        modifier = modifier
+    ) {
+        Text(
+            text = "$aqi",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
+        Text(
+            text = stringResource(levelRes),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2
+        )
+        if (particulates.isNotEmpty()) {
+            Text(
+                text = particulates,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        ScaleBar(
+            fraction = fraction,
+            gradient = gradient,
+            modifier = Modifier.fillMaxWidth().height(10.dp)
+        )
     }
 }
 
@@ -392,7 +471,7 @@ private fun HumidityCard(humidity: String?, modifier: Modifier) {
     )
 
     DetailCard(
-        icon = Icons.Outlined.WaterDrop,
+        icon = R.drawable.ic_water_drop,
         title = stringResource(R.string.omnijaws_detail_humidity),
         modifier = modifier
     ) {
@@ -423,7 +502,7 @@ private fun WindCard(
     modifier: Modifier
 ) {
     DetailCard(
-        icon = Icons.Outlined.Air,
+        icon = R.drawable.ic_air,
         title = stringResource(R.string.omnijaws_detail_wind),
         modifier = modifier
     ) {
@@ -520,7 +599,7 @@ private fun PressureCard(pressure: Float, modifier: Modifier) {
     )
 
     DetailCard(
-        icon = Icons.Outlined.Compress,
+        icon = R.drawable.ic_compress,
         title = stringResource(R.string.omnijaws_detail_pressure),
         modifier = modifier
     ) {
@@ -569,7 +648,7 @@ private fun VisibilityCard(visibility: Float, isMetric: Boolean, modifier: Modif
     )
 
     DetailCard(
-        icon = Icons.Outlined.Visibility,
+        icon = R.drawable.ic_visibility,
         title = stringResource(R.string.omnijaws_detail_visibility),
         modifier = modifier
     ) {
@@ -612,7 +691,7 @@ private fun SunriseSunsetCard(sunrise: Long, sunset: Long, modifier: Modifier) {
     }
 
     DetailCard(
-        icon = Icons.Outlined.WbTwilight,
+        icon = R.drawable.ic_wb_twilight,
         title = stringResource(R.string.omnijaws_detail_sunrise_sunset),
         modifier = modifier
     ) {
@@ -754,7 +833,7 @@ private fun DewPointCard(dewPoint: Float, tempUnits: String, modifier: Modifier)
     )
 
     DetailCard(
-        icon = Icons.Outlined.WaterDrop,
+        icon = R.drawable.ic_water_drop,
         title = stringResource(R.string.omnijaws_detail_dew_point),
         modifier = modifier
     ) {

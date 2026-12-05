@@ -21,10 +21,13 @@ import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.text.TextUtils;
 
 import org.omnirom.omnijaws.icon.IconProvider;
 
 import androidx.preference.PreferenceManager;
+
+import org.omnirom.omnijaws.client.OmniJawsClient;
 
 public class Config {
     public static final String PREF_KEY_PROVIDER = "provider";
@@ -38,12 +41,20 @@ public class Config {
     public static final String PREF_KEY_UPDATE_INTERVAL = "update_interval";
     public static final String PREF_KEY_ICON_PACK = "icon_pack";
     public static final String PREF_KEY_ICON_THEME = "app_icon_theme";
+    public static final String PREF_KEY_FORECAST_VIEW = "forecast_view";
+
+    // Multi-day forecast card on the dashboard
+    public static final int FORECAST_VIEW_LINE = 0;
+    public static final int FORECAST_VIEW_LIST = 1;
     public static final String PREF_KEY_UPDATE_ERROR = "update_error";
+    public static final String PREF_KEY_UPDATE_ERROR_CODE = "update_error_code";
     public static final String PREF_KEY_OWM_KEY = "owm_key";
     public static final String PREF_KEY_PIRATE_WEATHER_KEY = "pirate_weather_key";
     public static final String PREF_KEY_VISUAL_CROSSING_KEY = "visual_crossing_key";
     public static final String PREF_KEY_HISTORY = "history";
     public static final String PREF_KEY_HISTORY_SIZE = "history_size";
+    public static final String PREF_KEY_NOTIFY_FORECAST = "notify_forecast";
+    public static final String PREF_KEY_NOTIFY_ONGOING = "notify_ongoing";
 
     public static final String DEFAULT_ICON_PACK = "org.omnirom.omnijaws.google_new";
     private static final String LEGACY_DEFAULT_ICON_PACK =
@@ -144,6 +155,23 @@ public class Config {
         return null;
     }
 
+    public static String getSubLocality(Context context, String city) {
+        if (TextUtils.isEmpty(city)
+                || city.equals(context.getString(R.string.omnijaws_city_unkown))) {
+            return null;
+        }
+        WeatherInfo data = getWeatherData(context);
+        if (data == null || !city.equals(data.getCity())) {
+            return null;
+        }
+        String sub = data.getSubLocality();
+        if (sub == null) {
+            return null;
+        }
+        sub = sub.trim();
+        return sub.isEmpty() || sub.equalsIgnoreCase(city.trim()) ? null : sub;
+    }
+
     public static void setWeatherData(Context context, WeatherInfo data) {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
@@ -225,6 +253,20 @@ public class Config {
         return prefs.getInt(PREF_KEY_ICON_THEME, IconProvider.ICON_THEME_DEFAULT);
     }
 
+    public static int getForecastView(Context context) {
+        SharedPreferences prefs = PreferenceManager
+                .getDefaultSharedPreferences(context);
+
+        return prefs.getInt(PREF_KEY_FORECAST_VIEW, FORECAST_VIEW_LINE);
+    }
+
+    public static void setForecastView(Context context, int value) {
+        SharedPreferences prefs = PreferenceManager
+                .getDefaultSharedPreferences(context);
+
+        prefs.edit().putInt(PREF_KEY_FORECAST_VIEW, value).apply();
+    }
+
     public static void setIconTheme(Context context, int value) {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
@@ -245,6 +287,20 @@ public class Config {
                 .getDefaultSharedPreferences(context);
 
         prefs.edit().putBoolean(PREF_KEY_UPDATE_ERROR, value).commit();
+    }
+
+    public static int getUpdateErrorCode(Context context) {
+        SharedPreferences prefs = PreferenceManager
+                .getDefaultSharedPreferences(context);
+
+        return prefs.getInt(PREF_KEY_UPDATE_ERROR_CODE, OmniJawsClient.EXTRA_ERROR_NETWORK);
+    }
+
+    public static void setUpdateErrorCode(Context context, int value) {
+        SharedPreferences prefs = PreferenceManager
+                .getDefaultSharedPreferences(context);
+
+        prefs.edit().putInt(PREF_KEY_UPDATE_ERROR_CODE, value).commit();
     }
 
     public static boolean isSetupDone(Context context) {
@@ -302,5 +358,33 @@ public class Config {
                 .getDefaultSharedPreferences(context);
 
         prefs.edit().putInt(PREF_KEY_HISTORY_SIZE, value).commit();
+    }
+
+    public static boolean isForecastNotificationOn(Context context) {
+        SharedPreferences prefs = PreferenceManager
+                .getDefaultSharedPreferences(context);
+
+        return prefs.getBoolean(PREF_KEY_NOTIFY_FORECAST, false);
+    }
+
+    public static void setForecastNotificationOn(Context context, boolean value) {
+        SharedPreferences prefs = PreferenceManager
+                .getDefaultSharedPreferences(context);
+
+        prefs.edit().putBoolean(PREF_KEY_NOTIFY_FORECAST, value).commit();
+    }
+
+    public static boolean isOngoingNotificationOn(Context context) {
+        SharedPreferences prefs = PreferenceManager
+                .getDefaultSharedPreferences(context);
+
+        return prefs.getBoolean(PREF_KEY_NOTIFY_ONGOING, false);
+    }
+
+    public static void setOngoingNotificationOn(Context context, boolean value) {
+        SharedPreferences prefs = PreferenceManager
+                .getDefaultSharedPreferences(context);
+
+        prefs.edit().putBoolean(PREF_KEY_NOTIFY_ONGOING, value).commit();
     }
 }

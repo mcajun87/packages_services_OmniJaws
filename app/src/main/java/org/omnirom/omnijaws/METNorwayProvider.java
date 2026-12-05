@@ -28,6 +28,7 @@ public class METNorwayProvider extends AbstractWeatherProvider {
 
     private static final int MAX_FORECAST_DAYS = 10;
     private static final int MIN_FORECAST_DAYS = 5;
+    private static final int MIN_DAY_ENTRIES = 3;
     private static final int HOURLY_FORECAST_COUNT = 24;
 
     private static final String[] STEP_KEYS = {
@@ -104,6 +105,9 @@ public class METNorwayProvider extends AbstractWeatherProvider {
             if (weather.has("dew_point_temperature")) {
                 w.setDewPoint(convertTemperature(weather.getDouble("dew_point_temperature"), metric));
             }
+            if (weather.has("apparent_air_temperature")) {
+                w.setFeelsLike(convertTemperature(weather.getDouble("apparent_air_temperature"), metric));
+            }
 
             w.setHourlyForecasts(parseHourlyForecasts(timeseries, metric));
 
@@ -146,6 +150,10 @@ public class METNorwayProvider extends AbstractWeatherProvider {
             double temp_max = -Double.MAX_VALUE;
             double temp_min = Double.MAX_VALUE;
             boolean hasData = false;
+            int entries = 0;
+            double precipSum = 0;
+            boolean hasPrecipAmount = false;
+            double precipChance = Double.NaN;
 
             int symbolCode = 0;
             int scSixToTwelve = 0; // symbolCode next_6_hours at 06:00
@@ -184,10 +192,27 @@ public class METNorwayProvider extends AbstractWeatherProvider {
                         temp_min = tempI;
                     }
                     hasData = true;
+                    entries++;
 
                     boolean hasOneHour = data.has("next_1_hours");
                     boolean hasSixHours = data.has("next_6_hours");
                     boolean hasTwelveHours = data.has("next_12_hours");
+
+                    // sum hourly steps, then 6-hourly ones where the hourly part ends
+                    JSONObject step = data.optJSONObject(hasOneHour ? "next_1_hours" : "next_6_hours");
+                    JSONObject stepDetails = step != null ? step.optJSONObject("details") : null;
+                    if (stepDetails != null) {
+                        double amount = stepDetails.optDouble("precipitation_amount", Double.NaN);
+                        if (!Double.isNaN(amount)) {
+                            precipSum += amount;
+                            hasPrecipAmount = true;
+                        }
+                        double chance = stepDetails.optDouble("probability_of_precipitation", Double.NaN);
+                        if (!Double.isNaN(chance)) {
+                            precipChance = Double.isNaN(precipChance)
+                                    ? chance : Math.max(precipChance, chance);
+                        }
+                    }
 
                     // If true, there is no need to recalculate "symbolCode".
                     boolean hasFastCondition = scSixToEighteen != 0
@@ -239,13 +264,20 @@ public class METNorwayProvider extends AbstractWeatherProvider {
                         ? scSixToEighteen : Math.max(scSixToTwelve, scTwelveToEighteen);
             }
 
+            if (i > 0 && (entries < MIN_DAY_ENTRIES || symbolCode == 0)) {
+                Log.w(TAG, "Incomplete data for day " + i + " (" + day + "), "
+                        + entries + " entries, stopping");
+                break;
+            }
+
             result.add(new DayForecast(
                     /* low */ convertTemperature(temp_min, metric),
                     /* high */ convertTemperature(temp_max, metric),
                     /* condition */ "",
                     /* conditionCode */ iconToCode(symbolCode),
                     day,
-                    metric));
+                    metric).setPrecipitation((float) precipChance,
+                    hasPrecipAmount ? precipFromMm(precipSum, metric) : Float.NaN));
         }
 
         // clients assume there are atleast 5 entries - so fill with dummy if needed
@@ -301,7 +333,10 @@ public class METNorwayProvider extends AbstractWeatherProvider {
                         ts,
                         (float) details.optDouble("relative_humidity", Double.NaN),
                         convertWindSpeed(details.optDouble("wind_speed", Double.NaN), metric),
-                        metric));
+                        metric).setPrecipitation(
+                        (float) hourDetails(data).optDouble("probability_of_precipitation", Double.NaN),
+                        precipFromMm(hourDetails(data).optDouble("precipitation_amount", Double.NaN),
+                                metric)));
             } catch (JSONException e) {
                 Log.w(TAG, "Invalid hourly forecast for index " + i, e);
             }
@@ -331,6 +366,12 @@ public class METNorwayProvider extends AbstractWeatherProvider {
             }
         }
         return null;
+    }
+
+    private static JSONObject hourDetails(JSONObject data) {
+        JSONObject step = data.optJSONObject("next_1_hours");
+        JSONObject details = step != null ? step.optJSONObject("details") : null;
+        return details != null ? details : new JSONObject();
     }
 
     private static String readSymbolCode(JSONObject step) throws JSONException {
